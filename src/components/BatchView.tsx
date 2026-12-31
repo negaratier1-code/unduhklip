@@ -41,6 +41,7 @@ import {
 } from '../utils/batch';
 import { formatBytes, formatDuration } from '../utils/formatters';
 import { LOCAL_SAMPLE_URL } from '../utils/urlSecurity';
+import { apiUrl, readApiJson } from '../utils/http';
 
 interface BatchViewProps {
   cookiesText: string;
@@ -192,7 +193,7 @@ export function BatchView({
       while (true) {
         if (stopRequestedRef.current) {
           try {
-            await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+            await fetch(apiUrl(`/api/jobs/${encodeURIComponent(jobId)}`), { method: 'DELETE' });
           } catch {
             // ignore cancel errors
           }
@@ -209,7 +210,7 @@ export function BatchView({
         await sleep(650);
 
         try {
-          const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+          const res = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(jobId)}`));
           if (!res.ok) {
             activeJobIdRef.current = null;
             updateItem(itemId, {
@@ -220,8 +221,18 @@ export function BatchView({
             });
             return null;
           }
-          const data = await res.json();
-          const job = data.job as DownloadJob;
+          const { data, error } = await readApiJson<{ job: DownloadJob }>(res);
+          if (error || !data?.job) {
+            activeJobIdRef.current = null;
+            updateItem(itemId, {
+              status: 'error',
+              error: error || 'Respons status unduhan tidak valid.',
+              speed: undefined,
+              eta: undefined,
+            });
+            return null;
+          }
+          const job = data.job;
 
           if (job.status === 'done') {
             activeJobIdRef.current = null;
@@ -301,7 +312,7 @@ export function BatchView({
       });
 
       try {
-        const res = await fetch('/api/analyze', {
+        const res = await fetch(apiUrl('/api/analyze'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -309,7 +320,15 @@ export function BatchView({
             cookies: cookiesRef.current.trim() || undefined,
           }),
         });
-        const data = await res.json();
+        const { data, error } = await readApiJson<MediaAnalysis | AnalyzeErrorResponse>(res);
+        if (error || !data) {
+          updateItem(item.id, {
+            status: 'error',
+            progress: 0,
+            error: error || 'Gagal membaca hasil analisis.',
+          });
+          return null;
+        }
         if (!res.ok) {
           const err = data as AnalyzeErrorResponse;
           updateItem(item.id, {
@@ -376,7 +395,7 @@ export function BatchView({
       });
 
       try {
-        const res = await fetch('/api/download', {
+        const res = await fetch(apiUrl('/api/download'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -394,15 +413,22 @@ export function BatchView({
             cookies: cookiesRef.current.trim() || undefined,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) {
+        const { data, error } = await readApiJson<{ job?: DownloadJob; error?: string }>(res);
+        if (error || !data) {
+          updateItem(item.id, {
+            status: 'error',
+            error: error || 'Gagal memulai unduhan.',
+          });
+          return;
+        }
+        if (!res.ok || !data.job) {
           updateItem(item.id, {
             status: 'error',
             error: data.error || 'Gagal memulai unduhan.',
           });
           return;
         }
-        const job = data.job as DownloadJob;
+        const job = data.job;
         updateItem(item.id, { jobId: job.id });
         await pollJobUntilFinished(item.id, job.id);
       } catch {
@@ -499,7 +525,7 @@ export function BatchView({
     const jobId = activeJobIdRef.current;
     if (jobId) {
       try {
-        await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+        await fetch(apiUrl(`/api/jobs/${encodeURIComponent(jobId)}`), { method: 'DELETE' });
       } catch {
         // ignore
       }
@@ -536,7 +562,7 @@ export function BatchView({
     const completed = itemsRef.current.filter((i) => i.status === 'done' && i.jobId);
     for (const item of completed) {
       const a = document.createElement('a');
-      a.href = `/api/jobs/${encodeURIComponent(item.jobId!)}/file`;
+      a.href = apiUrl(`/api/jobs/${encodeURIComponent(item.jobId!)}/file`);
       a.download = item.filename || `unduhklip.${activeContainer}`;
       document.body.appendChild(a);
       a.click();
@@ -1025,7 +1051,7 @@ export function BatchView({
                         <div className="inline-flex items-center gap-1">
                           {isDone && item.jobId && (
                             <a
-                              href={`/api/jobs/${encodeURIComponent(item.jobId)}/file`}
+                              href={apiUrl(`/api/jobs/${encodeURIComponent(item.jobId)}/file`)}
                               download={item.filename || `unduhklip.${activeContainer}`}
                               className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#1E40AF]"
                             >

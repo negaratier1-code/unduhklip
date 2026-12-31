@@ -27,6 +27,7 @@ import {
   LOCAL_SAMPLE_URL,
   validateMediaUrl,
 } from './utils/urlSecurity';
+import { apiUrl, readApiJson } from './utils/http';
 
 const HISTORY_STORAGE_KEY = 'unduhklip_history_v1';
 
@@ -130,7 +131,7 @@ export default function App() {
       setActiveTab('download');
 
       try {
-        const response = await fetch('/api/analyze', {
+        const response = await fetch(apiUrl('/api/analyze'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -138,7 +139,12 @@ export default function App() {
             cookies: cookiesText.trim() || undefined,
           }),
         });
-        const data = await response.json();
+        const { data, error } = await readApiJson<MediaAnalysis | AnalyzeErrorResponse>(response);
+        if (error || !data) {
+          setAnalysis(null);
+          setErrorState({ error: error || 'Respons analisis tidak valid.', code: 'ENGINE_ERROR' });
+          return;
+        }
         if (!response.ok) {
           setAnalysis(null);
           setErrorState(data as AnalyzeErrorResponse);
@@ -176,10 +182,10 @@ export default function App() {
         const updates = await Promise.all(
           activeIds.map(async (id) => {
             try {
-              const res = await fetch(`/api/jobs/${encodeURIComponent(id)}`);
+              const res = await fetch(apiUrl(`/api/jobs/${encodeURIComponent(id)}`));
               if (!res.ok) return null;
-              const data = await res.json();
-              return data.job as DownloadJob;
+              const { data } = await readApiJson<{ job: DownloadJob }>(res);
+              return data?.job ?? null;
             } catch {
               return null;
             }
@@ -248,7 +254,7 @@ export default function App() {
       setErrorState(null);
 
       try {
-        const response = await fetch('/api/download', {
+        const response = await fetch(apiUrl('/api/download'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -266,12 +272,16 @@ export default function App() {
             cookies: cookiesText.trim() || undefined,
           }),
         });
-        const data = await response.json();
-        if (!response.ok) {
+        const { data, error } = await readApiJson<{ job?: DownloadJob; error?: string }>(response);
+        if (error || !data) {
+          setErrorState({ error: error || 'Gagal memulai unduhan.' });
+          return;
+        }
+        if (!response.ok || !data.job) {
           setErrorState({ error: data.error || 'Gagal memulai unduhan.' });
           return;
         }
-        const job = data.job as DownloadJob;
+        const job = data.job;
         jobOptionMapRef.current.set(job.id, `${analysis.url}::${option.id}`);
         setJobs((prev) => [job, ...prev]);
       } catch {
@@ -283,7 +293,7 @@ export default function App() {
 
   const handleCancelJob = useCallback(async (id: string) => {
     try {
-      await fetch(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await fetch(apiUrl(`/api/jobs/${encodeURIComponent(id)}`), { method: 'DELETE' });
     } catch {
       // ignore network error during cancel
     }

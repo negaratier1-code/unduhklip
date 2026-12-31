@@ -14,6 +14,7 @@ import {
 } from '../utils/mediaFormats';
 import { formatBytes, formatDuration } from '../utils/formatters';
 import { isSafeHttpUrl } from '../utils/urlSecurity';
+import { apiUrl } from '../utils/http';
 
 interface AnalysisPanelProps {
   analysis: MediaAnalysis;
@@ -71,7 +72,13 @@ export function AnalysisPanel({
                 />
               )}
               <img
-                src={analysis.thumbnail ?? undefined}
+                src={
+                  analysis.thumbnail
+                    ? analysis.thumbnail.startsWith('/api/')
+                      ? apiUrl(analysis.thumbnail)
+                      : analysis.thumbnail
+                    : undefined
+                }
                 alt={`Pratinjau ${analysis.title}`}
                 referrerPolicy="no-referrer"
                 onLoad={() => setThumbLoaded(true)}

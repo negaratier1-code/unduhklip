@@ -1,6 +1,7 @@
 import { ArrowDownToLine, CheckCircle2, X, AlertCircle } from 'lucide-react';
 import type { DownloadJob } from '../types';
 import { formatBytes } from '../utils/formatters';
+import { apiUrl } from '../utils/http';
 
 interface DownloadQueueProps {
   jobs: DownloadJob[];
@@ -124,7 +125,7 @@ export function DownloadQueue({ jobs, onCancel, onDismiss }: DownloadQueueProps)
               <div className="flex items-center gap-2 shrink-0">
                 {isDone && (
                   <a
-                    href={`/api/jobs/${encodeURIComponent(job.id)}/file`}
+                    href={apiUrl(`/api/jobs/${encodeURIComponent(job.id)}/file`)}
                     download={job.filename || `unduhklip.${job.container}`}
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#1E40AF]"
                   >
