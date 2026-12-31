@@ -1,0 +1,6 @@
+{
+  "name": "UnduhKlip",
+  "description": "Unduh video dan audio dari YouTube, TikTok, Instagram, dan berbagai platform lainnya dalam format MP4, MP3, WebM, MKV, FLAC, hingga WAV dari kualitas rendah hingga 4K/8K.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
