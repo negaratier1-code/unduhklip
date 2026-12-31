@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { Header, type ActiveTab } from './components/Header';
 import { AnalysisPanel } from './components/AnalysisPanel';
+import { BatchView } from './components/BatchView';
 import { DownloadQueue } from './components/DownloadQueue';
 import { FormatsView } from './components/FormatsView';
 import { HistoryView } from './components/HistoryView';
@@ -69,6 +70,12 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null);
   const recordedJobIdsRef = useRef<Set<string>>(new Set());
   const jobOptionMapRef = useRef<Map<string, string>>(new Map());
+  const jobsRef = useRef<DownloadJob[]>(jobs);
+  jobsRef.current = jobs;
+
+  const recordHistory = useCallback((entry: HistoryItem) => {
+    setHistory((hPrev) => [entry, ...hPrev.filter((x) => x.id !== entry.id)].slice(0, 100));
+  }, []);
 
   useEffect(() => {
     try {
@@ -85,14 +92,26 @@ export default function App() {
 
   const activeOptionIds = useMemo(() => {
     const set = new Set<string>();
+    if (!analysis) return set;
+    const prefix = `${analysis.url}::`;
     for (const job of jobs) {
       if (job.status === 'queued' || job.status === 'downloading' || job.status === 'converting') {
-        const optId = jobOptionMapRef.current.get(job.id);
-        if (optId) set.add(optId);
+        const key = jobOptionMapRef.current.get(job.id);
+        if (key && key.startsWith(prefix)) {
+          set.add(key.slice(prefix.length));
+        }
       }
     }
     return set;
-  }, [jobs]);
+  }, [jobs, analysis]);
+
+  const hasActiveJobs = useMemo(
+    () =>
+      jobs.some(
+        (j) => j.status === 'queued' || j.status === 'downloading' || j.status === 'converting'
+      ),
+    [jobs]
+  );
 
   const analyzeUrl = useCallback(
     async (rawUrl: string) => {
@@ -139,55 +158,68 @@ export default function App() {
     [cookiesText]
   );
 
-  // Poll active jobs
+  // Poll active jobs without tearing down interval or overlapping requests
   useEffect(() => {
-    const activeIds = jobs
-      .filter((j) => j.status === 'queued' || j.status === 'downloading' || j.status === 'converting')
-      .map((j) => j.id);
-    if (activeIds.length === 0) return;
+    if (!hasActiveJobs) return;
+    let cancelled = false;
+    let inFlight = false;
 
     const timer = window.setInterval(async () => {
-      const updates = await Promise.all(
-        activeIds.map(async (id) => {
-          try {
-            const res = await fetch(`/api/jobs/${encodeURIComponent(id)}`);
-            if (!res.ok) return null;
-            const data = await res.json();
-            return data.job as DownloadJob;
-          } catch {
-            return null;
-          }
-        })
-      );
+      if (cancelled || inFlight) return;
+      const activeIds = jobsRef.current
+        .filter((j) => j.status === 'queued' || j.status === 'downloading' || j.status === 'converting')
+        .map((j) => j.id);
+      if (activeIds.length === 0) return;
 
-      setJobs((prev) =>
-        prev.map((job) => {
-          const updated = updates.find((u) => u && u.id === job.id);
-          if (!updated) return job;
-          if (updated.status === 'done' && !recordedJobIdsRef.current.has(updated.id)) {
-            recordedJobIdsRef.current.add(updated.id);
-            const entry: HistoryItem = {
-              id: updated.id,
-              url: updated.url,
-              title: updated.title,
-              platformName: updated.platformName,
-              kind: updated.kind,
-              container: updated.container,
-              qualityLabel: updated.qualityLabel,
-              filename: updated.filename || `unduhklip.${updated.container}`,
-              sizeBytes: updated.totalBytes ?? null,
-              completedAt: new Date().toISOString(),
-              isLocalSample: updated.isLocalSample,
-            };
-            setHistory((hPrev) => [entry, ...hPrev.filter((x) => x.id !== entry.id)].slice(0, 100));
-          }
-          return updated;
-        })
-      );
+      inFlight = true;
+      try {
+        const updates = await Promise.all(
+          activeIds.map(async (id) => {
+            try {
+              const res = await fetch(`/api/jobs/${encodeURIComponent(id)}`);
+              if (!res.ok) return null;
+              const data = await res.json();
+              return data.job as DownloadJob;
+            } catch {
+              return null;
+            }
+          })
+        );
+        if (cancelled) return;
+
+        setJobs((prev) =>
+          prev.map((job) => {
+            const updated = updates.find((u) => u && u.id === job.id);
+            if (!updated) return job;
+            if (updated.status === 'done' && !recordedJobIdsRef.current.has(updated.id)) {
+              recordedJobIdsRef.current.add(updated.id);
+              recordHistory({
+                id: updated.id,
+                url: updated.url,
+                title: updated.title,
+                platformName: updated.platformName,
+                kind: updated.kind,
+                container: updated.container,
+                qualityLabel: updated.qualityLabel,
+                filename: updated.filename || `unduhklip.${updated.container}`,
+                sizeBytes: updated.totalBytes ?? null,
+                completedAt: new Date().toISOString(),
+                isLocalSample: updated.isLocalSample,
+              });
+            }
+            return updated;
+          })
+        );
+      } finally {
+        inFlight = false;
+      }
     }, 650);
 
-    return () => window.clearInterval(timer);
-  }, [jobs]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [hasActiveJobs, recordHistory]);
 
   const handlePasteFromClipboard = useCallback(async () => {
     setActiveTab('download');
@@ -230,6 +262,7 @@ export default function App() {
             formatId: option.formatId,
             qualityLabel: option.label,
             mode: option.mode,
+            durationSeconds: analysis.duration || undefined,
             cookies: cookiesText.trim() || undefined,
           }),
         });
@@ -239,7 +272,7 @@ export default function App() {
           return;
         }
         const job = data.job as DownloadJob;
-        jobOptionMapRef.current.set(job.id, option.id);
+        jobOptionMapRef.current.set(job.id, `${analysis.url}::${option.id}`);
         setJobs((prev) => [job, ...prev]);
       } catch {
         setErrorState({ error: 'Tidak dapat menghubungi server untuk memulai unduhan.' });
@@ -589,6 +622,18 @@ export default function App() {
             )}
           </div>
         )}
+
+        {/* Preserve BatchView state & active sequential runs across tab switches */}
+        <div className={activeTab === 'batch' ? 'block' : 'hidden'}>
+          <BatchView
+            cookiesText={cookiesText}
+            onRecordHistory={recordHistory}
+            onOpenCookiesSettings={() => {
+              setActiveTab('download');
+              setShowAdvanced(true);
+            }}
+          />
+        </div>
 
         {activeTab === 'formats' && <FormatsView />}
 

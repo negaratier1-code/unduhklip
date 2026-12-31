@@ -1,6 +1,6 @@
 import { ClipboardPaste } from 'lucide-react';
 
-export type ActiveTab = 'download' | 'formats' | 'history' | 'guide';
+export type ActiveTab = 'download' | 'batch' | 'formats' | 'history' | 'guide';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -10,6 +10,7 @@ interface HeaderProps {
 
 const NAV_ITEMS: ReadonlyArray<{ id: ActiveTab; label: string }> = [
   { id: 'download', label: 'Unduh' },
+  { id: 'batch', label: 'Batch' },
   { id: 'formats', label: 'Format' },
   { id: 'history', label: 'Riwayat' },
   { id: 'guide', label: 'Panduan' },
@@ -82,7 +83,7 @@ export function Header({ activeTab, onSelectTab, onPasteAction }: HeaderProps) {
               type="button"
               aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectTab(item.id)}
-              className={`relative min-h-[42px] px-3 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative min-h-[42px] px-2 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                 isActive ? 'text-[#1D4ED8]' : 'text-[#5B6472]'
               }`}
             >

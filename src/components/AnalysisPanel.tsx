@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, Download, Film, Music } from 'lucide-react';
 import type {
   DownloadOption,
@@ -34,6 +34,10 @@ export function AnalysisPanel({
   const [sortDir, setSortDir] = useState<SortDirection>(defaultSort);
   const [thumbFailed, setThumbFailed] = useState(false);
   const [thumbLoaded, setThumbLoaded] = useState(false);
+
+  useEffect(() => {
+    setSortDir(defaultSort);
+  }, [defaultSort]);
 
   const activeContainer = kind === 'video' ? videoContainer : audioContainer;
   const containers = kind === 'video' ? VIDEO_CONTAINERS : AUDIO_CONTAINERS;

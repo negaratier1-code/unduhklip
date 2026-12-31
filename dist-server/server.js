@@ -624,6 +624,7 @@ async function processJob(record, payload) {
       record.job.status = "done";
       return;
     }
+    const ffmpegExpectedSec = payload.durationSeconds && payload.durationSeconds > 0 ? payload.durationSeconds : 60;
     tempCookiePath = writeTempCookiesFile(payload.cookiesText, record.jobDir);
     const envCookiePath = !tempCookiePath ? sanitizeCookiePath(process.env.YTDLP_COOKIES_PATH) : null;
     const cookiePath = tempCookiePath || envCookiePath;
@@ -661,7 +662,7 @@ async function processJob(record, payload) {
         const ar = (payload.bitrateKbps || 0) >= 900 ? "48000" : "44100";
         record.job.status = "converting";
         const args = payload.container === "wav" ? ["-y", "-i", downloaded, "-c:a", "pcm_s16le", "-ar", ar, outPath] : ["-y", "-i", downloaded, "-c:a", "flac", "-ar", ar, outPath];
-        await runFfmpegWithProgress(record, args, 60);
+        await runFfmpegWithProgress(record, args, ffmpegExpectedSec);
         if (downloaded !== outPath) safeUnlink(downloaded);
         record.filePath = outPath;
       } else {
@@ -690,7 +691,7 @@ async function processJob(record, payload) {
         const vf = `scale=-2:${safeHeight}:flags=lanczos,format=yuv420p`;
         const transcodeOut = downloaded === outPath ? path.resolve(record.jobDir, `converted-${finalFilename}`) : outPath;
         const ffArgs = payload.container === "webm" ? ["-y", "-i", downloaded, "-vf", vf, "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-crf", "33", "-b:v", "0", "-c:a", "libopus", "-b:a", "128k", transcodeOut] : ["-y", "-i", downloaded, "-vf", vf, "-c:v", "libx264", "-preset", safeHeight >= 1440 ? "ultrafast" : "veryfast", "-crf", "24", "-c:a", "aac", "-b:a", "128k", ...payload.container === "mp4" ? ["-movflags", "+faststart"] : [], transcodeOut];
-        await runFfmpegWithProgress(record, ffArgs, 60);
+        await runFfmpegWithProgress(record, ffArgs, ffmpegExpectedSec);
         if (transcodeOut !== outPath) {
           safeUnlink(downloaded);
           fs.renameSync(transcodeOut, outPath);
@@ -855,21 +856,39 @@ async function createServer() {
       res.status(404).end();
       return;
     }
-    const safe = await assertSafeResolvedUrl(rawUrl);
-    if (!safe.valid || !safe.normalizedUrl || safe.isLocalSample) {
-      res.status(403).end();
-      return;
-    }
     try {
+      let currentUrl = rawUrl;
+      let upstream = null;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8e3);
-      const upstream = await fetch(safe.normalizedUrl, {
-        signal: controller.signal,
-        redirect: "error",
-        headers: { "User-Agent": "Mozilla/5.0" }
-      });
-      clearTimeout(timeout);
-      if (!upstream.ok) {
+      try {
+        for (let hop = 0; hop < 3; hop += 1) {
+          const safe = await assertSafeResolvedUrl(currentUrl);
+          if (!safe.valid || !safe.normalizedUrl || safe.isLocalSample) {
+            res.status(403).end();
+            return;
+          }
+          const resp = await fetch(safe.normalizedUrl, {
+            signal: controller.signal,
+            redirect: "manual",
+            headers: { "User-Agent": "Mozilla/5.0" }
+          });
+          if (resp.status >= 300 && resp.status < 400) {
+            const location = resp.headers.get("location");
+            if (!location) {
+              res.status(502).end();
+              return;
+            }
+            currentUrl = new URL(location, safe.normalizedUrl).toString();
+            continue;
+          }
+          upstream = resp;
+          break;
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!upstream || !upstream.ok) {
         res.status(502).end();
         return;
       }
@@ -924,6 +943,7 @@ async function createServer() {
     const title = typeof req.body?.title === "string" && req.body.title.trim() ? req.body.title.trim().slice(0, 120) : "unduhklip-media";
     const platform = detectPlatform(validation.normalizedUrl);
     const qualityLabel = typeof req.body?.qualityLabel === "string" && req.body.qualityLabel.trim() ? req.body.qualityLabel.trim().slice(0, 40) : kind === "audio" ? `${bitrateKbps || 192} kbps` : `${height || 1080}p`;
+    const durationSeconds = typeof req.body?.durationSeconds === "number" && Number.isFinite(req.body.durationSeconds) ? Math.max(1, Math.min(86400, Math.round(req.body.durationSeconds))) : void 0;
     const cookiesText = typeof req.body?.cookies === "string" ? req.body.cookies : void 0;
     const id = crypto.randomUUID();
     const jobDir = path.resolve(JOBS_BASE_DIR, id);
@@ -959,6 +979,7 @@ async function createServer() {
       bitrateKbps,
       formatId,
       mode,
+      durationSeconds,
       cookiesText,
       isLocalSample: Boolean(validation.isLocalSample)
     });
