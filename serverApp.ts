@@ -1071,5 +1071,23 @@ export function createApiApp(): express.Express {
     res.json({ ok: true });
   });
 
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const message =
+      err instanceof SyntaxError
+        ? 'Format permintaan JSON tidak valid.'
+        : err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan internal pada server.';
+    res.status(status >= 400 && status < 600 ? status : 500).json({ error: message });
+  });
+
   return app;
 }
